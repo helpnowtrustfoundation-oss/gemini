@@ -470,6 +470,26 @@ function UserCard({
     );
   }
 
+  async function handleZeroAvailableBalance() {
+    if (availableBalance <= 0) {
+      alert('Available balance is already 0.');
+      return;
+    }
+
+    const confirmed = window.confirm(
+      `This will set ${selectedUser?.email || 'this user'}'s available balance to 0 by deducting ${formatCurrency(availableBalance)}. Continue?`
+    );
+
+    if (!confirmed) return;
+
+    await runAction(() =>
+      api.post(`/users/${userId}/adjust-balance`, {
+        action: 'deduct',
+        amount: availableBalance,
+      })
+    );
+  }
+
   async function handleFreeze() {
     const amountInr = Math.round(Number(freezeAmount));
 
@@ -1105,6 +1125,20 @@ function UserCard({
           >
             {loading ? 'Processing...' : 'Confirm'}
           </button>
+
+          <div className="pt-3 border-t border-gray-100">
+            <button
+              type="button"
+              onClick={handleZeroAvailableBalance}
+              disabled={loading || availableBalance <= 0}
+              className="w-full py-2.5 rounded-lg text-sm font-semibold bg-red-50 hover:bg-red-100 text-red-600 border border-red-200 transition-colors disabled:opacity-50"
+            >
+              {loading ? 'Processing...' : 'Set Available Balance to 0'}
+            </button>
+            <p className="text-[11px] text-gray-400 mt-2 text-center">
+              Deducts the full available balance ({formatCurrency(availableBalance)}).
+            </p>
+          </div>
         </div>
       </Dialog>
 
