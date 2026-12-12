@@ -21,7 +21,7 @@ router.post('/', protect, async (req, res) => {
     if (!user.trading_enabled) {
       return res.status(400).json({ message: 'Trading is disabled for your account' });
     }
-    if (user.balance < amount) {
+    if ((Number(user.balance) || 0) + 0.02 < Number(amount)) {
       return res.status(400).json({ message: 'Insufficient balance' });
     }
     const profitPercent = user.premium_enabled

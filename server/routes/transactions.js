@@ -52,7 +52,7 @@ router.post('/', protect, async (req, res) => {
       if (!user.withdrawal_enabled) {
         return res.status(400).json({ message: 'Withdrawals are disabled for your account' });
       }
-      if (user.balance < finalAmount) {
+      if ((Number(user.balance) || 0) + 0.02 < finalAmount) {
         return res.status(400).json({ message: 'Insufficient balance' });
       }
       if (finalMethod === 'Bank Transfer') {
