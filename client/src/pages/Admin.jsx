@@ -477,15 +477,14 @@ function UserCard({
     }
 
     const confirmed = window.confirm(
-      `This will set ${selectedUser?.email || 'this user'}'s available balance to 0 by deducting ${formatCurrency(availableBalance)}. Continue?`
+      `This will set ${selectedUser?.email || 'this user'}'s available balance to 0 (currently ${formatCurrency(availableBalance)}). Continue?`
     );
 
     if (!confirmed) return;
 
     await runAction(() =>
       api.post(`/users/${userId}/adjust-balance`, {
-        action: 'deduct',
-        amount: availableBalance,
+        action: 'zero',
       })
     );
   }

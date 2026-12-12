@@ -352,13 +352,13 @@ router.post('/:id/adjust-balance', async (req, res) => {
 
     const value = toNumber(amount, 0);
 
-    if (!['add', 'deduct'].includes(action)) {
+    if (!['add', 'deduct', 'zero'].includes(action)) {
       return res.status(400).json({
-        message: 'Action must be add or deduct.',
+        message: 'Action must be add, deduct, or zero.',
       });
     }
 
-    if (value <= 0) {
+    if (action !== 'zero' && value <= 0) {
       return res.status(400).json({
         message: 'Amount must be greater than 0.',
       });
@@ -374,19 +374,29 @@ router.post('/:id/adjust-balance', async (req, res) => {
 
     const available = getAvailableBalance(user);
 
-    if (action === 'deduct') {
-      if (value > available) {
-        return res.status(400).json({
-          message:
-            `Cannot deduct ${value}. Available balance is ${available}.`,
-          balance: user.balance || 0,
-          frozen_balance: getFrozenBalance(user),
-          available_balance: available,
-        });
+    if (action === 'zero') {
+      // Set available balance to exactly 0 (preserve frozen balance).
+      user.balance = getFrozenBalance(user);
+    } else if (action === 'deduct') {
+      let deductAmount = value;
+
+      if (deductAmount > available) {
+        // Tolerate tiny float/rounding overshoot (e.g. ₹1 display rounding).
+        if (deductAmount - available <= 0.01) {
+          deductAmount = available;
+        } else {
+          return res.status(400).json({
+            message:
+              `Cannot deduct ${value}. Available balance is ${available}.`,
+            balance: user.balance || 0,
+            frozen_balance: getFrozenBalance(user),
+            available_balance: available,
+          });
+        }
       }
 
       user.balance =
-        toNumber(user.balance, 0) - value;
+        toNumber(user.balance, 0) - deductAmount;
     } else {
       user.balance =
         toNumber(user.balance, 0) + value;
@@ -401,7 +411,9 @@ router.post('/:id/adjust-balance', async (req, res) => {
       message:
         action === 'add'
           ? 'Balance added successfully.'
-          : 'Balance deducted successfully.',
+          : action === 'zero'
+            ? 'Available balance set to 0.'
+            : 'Balance deducted successfully.',
 
       balance: user.balance,
       frozen_balance: frozen,
