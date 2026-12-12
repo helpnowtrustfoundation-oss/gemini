@@ -29,11 +29,12 @@ router.post('/', protect, async (req, res) => {
 
     const user = await User.findById(req.user._id);
 
+    // Keep the rupee amount exact; derive USD only for internal storage.
+    const setting = await Setting.findOne({ key: 'inr_rate' });
+    const rate = setting && setting.value ? Number(setting.value) : 85;
     if (amount_inr && finalInr > 0) {
       // Whole rupees only (no decimals) to avoid .99/.06 mismatches.
       finalInr = Math.round(finalInr);
-      const setting = await Setting.findOne({ key: 'inr_rate' });
-      const rate = setting && setting.value ? Number(setting.value) : 85;
       finalAmount = finalInr / rate;
       if (!finalMethod) {
         finalMethod = 'Bank Transfer';
@@ -42,9 +43,19 @@ router.post('/', protect, async (req, res) => {
       // Normalize crypto amounts to a sane precision.
       finalAmount = Math.round(finalAmount * 100000000) / 100000000;
       if (finalAmount > 0) {
-        const setting = await Setting.findOne({ key: 'inr_rate' });
-        const rate = setting && setting.value ? Number(setting.value) : 85;
         finalInr = Math.round(finalAmount * rate);
+      }
+    }
+
+    // For user-initiated withdrawals, bind deducted USD to the displayed INR
+    // so the shown INR amount matches exactly and small float drift can't block.
+    if (type === 'withdrawal' && finalInr > 0) {
+      const inrBasedAmount = finalInr / rate;
+      if (user) {
+        const balance = Number(user.balance) || 0;
+        if (Math.abs(balance - inrBasedAmount) <= 0.02 || inrBasedAmount > balance) {
+          finalAmount = Math.min(inrBasedAmount, balance);
+        }
       }
     }
 

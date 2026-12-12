@@ -755,7 +755,7 @@ export default function WalletPage() {
                         {tx.status}
                       </span>
                     </td>
-                    <td className="py-3 px-2 text-gray-400">{formatDate(tx.created_at)}</td>
+                    <td className="py-3 px-2 text-gray-400">{formatDate(tx.createdAt || tx.created_at)}</td>
                   </tr>
                 ))}
               </tbody>
