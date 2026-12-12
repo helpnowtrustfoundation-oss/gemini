@@ -37,6 +37,9 @@ function getAvailableBalance(user) {
   );
 }
 
+// Small tolerance for float/INR-rounding drift (USD units).
+const BALANCE_EPSILON = 0.02;
+
 /*
 |--------------------------------------------------------------------------
 | PUBLIC HELPERS FOR TRADE / WITHDRAWAL ROUTES
@@ -60,10 +63,8 @@ function ensureTradingAllowed(user, amount = 0) {
 
   const available = getAvailableBalance(user);
 
-  if (requestedAmount > available) {
-    throw new Error(
-      `Insufficient available balance. Available balance is ${available}.`
-    );
+  if (requestedAmount > available + BALANCE_EPSILON) {
+    throw new Error('Insufficient available balance.');
   }
 
   return true;
@@ -86,10 +87,8 @@ function ensureWithdrawalAllowed(user, amount = 0) {
 
   const available = getAvailableBalance(user);
 
-  if (requestedAmount > available) {
-    throw new Error(
-      `Insufficient available balance. Available balance is ${available}.`
-    );
+  if (requestedAmount > available + BALANCE_EPSILON) {
+    throw new Error('Insufficient available balance.');
   }
 
   return true;
@@ -382,12 +381,11 @@ router.post('/:id/adjust-balance', async (req, res) => {
 
       if (deductAmount > available) {
         // Tolerate tiny float/rounding overshoot (e.g. ₹1 display rounding).
-        if (deductAmount - available <= 0.01) {
+        if (deductAmount - available <= BALANCE_EPSILON) {
           deductAmount = available;
         } else {
           return res.status(400).json({
-            message:
-              `Cannot deduct ${value}. Available balance is ${available}.`,
+            message: 'Insufficient available balance.',
             balance: user.balance || 0,
             frozen_balance: getFrozenBalance(user),
             available_balance: available,
@@ -395,8 +393,10 @@ router.post('/:id/adjust-balance', async (req, res) => {
         }
       }
 
-      user.balance =
-        toNumber(user.balance, 0) - deductAmount;
+      user.balance = Math.max(
+        getFrozenBalance(user),
+        toNumber(user.balance, 0) - deductAmount
+      );
     } else {
       user.balance =
         toNumber(user.balance, 0) + value;

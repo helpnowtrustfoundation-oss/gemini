@@ -150,9 +150,9 @@ router.post('/users/:id/freeze', protect, adminOnly, async (req, res) => {
     const availableBalance =
       currentBalance - currentFrozen;
 
-    if (freezeAmount > availableBalance) {
+    if (freezeAmount > availableBalance + 0.02) {
       return res.status(400).json({
-        message: `Only ${availableBalance.toFixed(2)} is available to freeze`,
+        message: 'Insufficient available balance to freeze.',
       });
     }
 

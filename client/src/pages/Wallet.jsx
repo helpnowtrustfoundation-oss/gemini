@@ -382,10 +382,7 @@ export default function WalletPage() {
                 required
               />
               <p className="text-xs text-gray-400">
-                Rate: ₹{inrRate} = 1 USDT · You will receive{' '}
-                <span className="text-gray-800 font-medium">
-                  ~{(depositInr / inrRate).toFixed(2)} USDT
-                </span>
+                Amount will be credited in INR after admin approval.
               </p>
             </div>
 
@@ -465,10 +462,7 @@ export default function WalletPage() {
                 required
               />
               <p className="text-xs text-gray-400">
-                Rate: ₹{inrRate} = 1 USDT · You will receive{' '}
-                <span className="text-gray-800 font-medium">
-                  ~{(depositInr / inrRate).toFixed(2)} USDT
-                </span>
+                Amount will be credited in INR after admin approval.
               </p>
               <div className="flex gap-2">
                 {quickAmounts.map(amount => (
@@ -627,8 +621,7 @@ export default function WalletPage() {
                       required
                     />
                     <p className="text-xs text-gray-400">
-                      Rate: ₹{inrRate} = 1 USDT · You will pay{' '}
-                      <span className="text-gray-800 font-medium">~{(withdrawInr / inrRate).toFixed(2)} USDT</span> · Max: {formatInr(maxInr)}
+                      Max withdrawable: <span className="text-gray-800 font-medium">{formatInr(maxInr)}</span>
                     </p>
                   </div>
 
@@ -687,11 +680,7 @@ export default function WalletPage() {
                     required
                   />
                   <p className="text-xs text-gray-400">
-                    Rate: ₹{inrRate} = 1 USDT · You will pay{' '}
-                    <span className="text-gray-800 font-medium">
-                      ~{(withdrawInr / inrRate).toFixed(2)} USDT
-                    </span>{' '}
-                    · Max: {formatCurrency(balance)}
+                    Max withdrawable: <span className="text-gray-800 font-medium">{formatCurrency(balance)}</span>
                   </p>
                 </div>
 

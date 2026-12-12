@@ -442,16 +442,29 @@ function UserCard({
       return;
     }
 
-    if (
-      balanceAction === 'deduct' &&
-      amountInr > Math.round(usdToInr(availableBalance))
-    ) {
-      alert(
-        `Available balance is only ${formatCurrency(
-          availableBalance
-        )}.`
-      );
-      return;
+    let amountUsd = inrToUsd(amountInr);
+
+    if (balanceAction === 'deduct') {
+      const maxInr = Math.round(usdToInr(availableBalance));
+
+      if (amountInr > maxInr) {
+        alert(
+          `Available balance is only ${formatCurrency(
+            availableBalance
+          )}.`
+        );
+        return;
+      }
+
+      // Clamp to actual available to avoid float/rounding overshoot
+      // (e.g. display shows ₹1 but actual available is slightly less).
+      if (amountUsd > availableBalance) {
+        amountUsd = availableBalance;
+      }
+      // If deducting the full displayed amount, zero it exactly.
+      if (amountInr === maxInr) {
+        amountUsd = availableBalance;
+      }
     }
 
     await runAction(
@@ -460,7 +473,7 @@ function UserCard({
           `/users/${userId}/adjust-balance`,
           {
             action: balanceAction,
-            amount: inrToUsd(amountInr),
+            amount: amountUsd,
           }
         ),
       () => {
@@ -1093,7 +1106,7 @@ function UserCard({
 
           <div>
             <label className="text-gray-400 text-xs font-medium uppercase tracking-wider mb-2 block">
-              Amount (INR) · 1 USDT = ₹{inrRate}
+              Amount (INR)
             </label>
 
             <input
