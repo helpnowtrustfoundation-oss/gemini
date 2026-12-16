@@ -1,18 +1,14 @@
 import { useState, useEffect } from 'react'
 import api from '../lib/api'
 import { useAuth } from '../contexts/AuthContext'
-import { useCurrency } from '../contexts/CurrencyContext'
 import { Wallet, CircleArrowDown, CircleArrowUp, Copy, Check, AlertTriangle, Loader2, Landmark } from 'lucide-react'
 import { formatCurrency, formatDate, formatInr } from '../lib/utils'
+import { useCurrency } from '../contexts/CurrencyContext'
 
 export default function WalletPage() {
   const { user, updateUser } = useAuth()
-  const { inrRate, inrToUsd } = useCurrency()
+  const { inrRate } = useCurrency()
   const [activeTab, setActiveTab] = useState('deposit')
-  const [depositMethod, setDepositMethod] = useState('crypto')
-  const [withdrawMethod, setWithdrawMethod] = useState('crypto')
-  const [selectedCurrency, setSelectedCurrency] = useState('USDT_TRC20')
-  const [walletAddresses, setWalletAddresses] = useState([])
   const [banks, setBanks] = useState([])
   const [selectedBank, setSelectedBank] = useState('')
   const [transactions, setTransactions] = useState([])
@@ -24,7 +20,6 @@ export default function WalletPage() {
   const [depositLoading, setDepositLoading] = useState(false)
   const [depositMessage, setDepositMessage] = useState({ type: '', text: '' })
 
-  const [withdrawAddress, setWithdrawAddress] = useState('')
   const [withdrawAmount, setWithdrawAmount] = useState('')
   const [withdrawLoading, setWithdrawLoading] = useState(false)
   const [withdrawMessage, setWithdrawMessage] = useState({ type: '', text: '' })
@@ -38,18 +33,7 @@ export default function WalletPage() {
   const [savingBank, setSavingBank] = useState(false)
   const [bankMessage, setBankMessage] = useState({ type: '', text: '' })
 
-  const currencies = [
-    { value: 'USDT_TRC20', label: 'USDT (TRC20)', network: 'TRON (TRC20)' },
-    { value: 'USDT_ERC20', label: 'USDT (ERC20)', network: 'Ethereum (ERC20)' },
-    { value: 'BTC', label: 'Bitcoin (BTC)', network: 'Bitcoin' },
-    { value: 'ETH', label: 'Ethereum (ETH)', network: 'Ethereum' },
-    { value: 'USDC', label: 'USD Coin (USDC)', network: 'Ethereum' },
-  ]
-
-  /* Crypto amounts are entered in INR (quick values = 50/100/250/500 USDT). */
-  const quickAmounts = [50, 100, 250, 500].map(
-    (usdt) => Math.round(usdt * inrRate)
-  )
+  const quickAmounts = [500, 1000, 2500, 5000]
 
   useEffect(() => {
     fetchData()
@@ -58,11 +42,11 @@ export default function WalletPage() {
   useEffect(() => {
     setDepositAmount('')
     setDepositTxHash('')
-    setWithdrawAddress('')
     setWithdrawAmount('')
     setDepositMessage({ type: '', text: '' })
     setWithdrawMessage({ type: '', text: '' })
-  }, [activeTab, selectedCurrency, depositMethod, withdrawMethod])
+    setBankMessage({ type: '', text: '' })
+  }, [activeTab])
 
   useEffect(() => {
     setWithdrawBank(prev => {
@@ -77,12 +61,10 @@ export default function WalletPage() {
 
   async function fetchData() {
     try {
-      const [walletsRes, txRes, banksRes] = await Promise.all([
-        api.get('/wallets'),
+      const [txRes, banksRes] = await Promise.all([
         api.get('/transactions'),
         api.get('/banks').catch(() => ({ data: [] })),
       ])
-      setWalletAddresses(walletsRes.data)
       setTransactions(txRes.data)
       const activeBanks = (banksRes.data || []).filter(b => b.is_active !== false)
       setBanks(activeBanks)
@@ -94,20 +76,10 @@ export default function WalletPage() {
     }
   }
 
-  function copyAddress(address) {
-    navigator.clipboard.writeText(address)
+  function copyField(text) {
+    navigator.clipboard.writeText(text || '')
     setCopied(true)
     setTimeout(() => setCopied(false), 2000)
-  }
-
-  function getNetwork(currency) {
-    const c = currencies.find(c => c.value === currency)
-    return c ? c.network : currency
-  }
-
-  function getCurrencyLabel(currency) {
-    const c = currencies.find(c => c.value === currency)
-    return c ? c.label : currency
   }
 
   async function handleDeposit(e) {
@@ -115,14 +87,20 @@ export default function WalletPage() {
     setDepositLoading(true)
     setDepositMessage({ type: '', text: '' })
     try {
-      const isBank = depositMethod === 'bank'
       const inrWhole = Math.round(Number(depositAmount) || 0)
+      if (inrWhole < 1) {
+        setDepositMessage({ type: 'error', text: 'Enter a valid deposit amount.' })
+        return
+      }
+      if (!selectedBank) {
+        setDepositMessage({ type: 'error', text: 'Please select a bank account.' })
+        return
+      }
       await api.post('/transactions', {
         type: 'deposit',
-        method: isBank ? 'Bank Transfer' : selectedCurrency,
-        amount: isBank ? undefined : inrToUsd(inrWhole),
-        amount_inr: isBank ? inrWhole : undefined,
-        tx_hash: depositTxHash || undefined,
+        method: 'Bank Transfer',
+        amount_inr: inrWhole,
+        tx_hash: depositTxHash.trim() || undefined,
       })
       setDepositAmount('')
       setDepositTxHash('')
@@ -147,24 +125,15 @@ export default function WalletPage() {
         setWithdrawMessage({ type: 'error', text: 'Enter a valid withdrawal amount.' })
         return
       }
-      if (withdrawMethod === 'bank') {
-        await api.post('/transactions', {
-          type: 'withdrawal',
-          method: 'Bank Transfer',
-          amount_inr: inrWhole,
-        })
-      } else {
-        const usdAmount = inrToUsd(inrWhole)
-        await api.post('/transactions', {
-          type: 'withdrawal',
-          method: selectedCurrency,
-          // Clamp to balance to avoid tiny rounding overages (e.g. max INR -> USD).
-          amount: Math.min(usdAmount, balance),
-          amount_inr: inrWhole,
-          wallet_address: withdrawAddress.trim(),
-        })
+      if (inrWhole > maxInr) {
+        setWithdrawMessage({ type: 'error', text: 'Insufficient balance.' })
+        return
       }
-      setWithdrawAddress('')
+      await api.post('/transactions', {
+        type: 'withdrawal',
+        method: 'Bank Transfer',
+        amount_inr: inrWhole,
+      })
       setWithdrawAmount('')
       const txRes = await api.get('/transactions')
       setTransactions(txRes.data)
@@ -207,18 +176,8 @@ export default function WalletPage() {
   }
 
   const balance = user?.balance || 0
-  const currentAddress = walletAddresses.find(w => {
-    if (w.currency === selectedCurrency) return true
-    if (w.currency === 'USDT' && selectedCurrency.startsWith('USDT_')) {
-      const expectedNetwork = selectedCurrency.endsWith('_TRC20') ? 'TRC20' : selectedCurrency.endsWith('_ERC20') ? 'ERC20' : ''
-      return !expectedNetwork || w.network === expectedNetwork
-    }
-    return false
-  })
-  const maxWithdraw = Math.min(balance, parseFloat(withdrawAmount) || 0) > balance ? balance : parseFloat(withdrawAmount) || 0
-  const maxInr = Math.round(balance * inrRate)
+  const maxInr = Math.max(0, Math.round((Number(balance) || 0) * (Number(inrRate) || 85)))
   const withdrawInr = Math.round(Number(withdrawAmount) || 0)
-  const depositInr = Math.round(Number(depositAmount) || 0)
   const bankInfoSaved = !!(user?.bank_name && user?.bank_account_holder && user?.bank_account_number)
 
   if (loading) {
@@ -276,53 +235,6 @@ export default function WalletPage() {
 
       <div className="bg-white border border-sky-100 rounded-2xl p-6 shadow-sm">
         {activeTab === 'deposit' && (
-          <div className="mb-4">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Deposit Method</label>
-            <div className="flex bg-gray-50 border border-gray-200 rounded-lg p-1">
-              <button
-                type="button"
-                onClick={() => setDepositMethod('crypto')}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-colors ${
-                  depositMethod === 'crypto'
-                    ? 'bg-white text-sky-600 shadow-sm border border-sky-200'
-                    : 'text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                <Wallet className="w-4 h-4" />
-                Crypto
-              </button>
-              <button
-                type="button"
-                onClick={() => setDepositMethod('bank')}
-                className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-colors ${
-                  depositMethod === 'bank'
-                    ? 'bg-white text-sky-600 shadow-sm border border-sky-200'
-                    : 'text-gray-500 hover:text-gray-700'
-                }`}
-              >
-                <Landmark className="w-4 h-4" />
-                India Bank
-              </button>
-            </div>
-          </div>
-        )}
-
-        {activeTab === 'withdraw' && withdrawMethod !== 'bank' || (activeTab === 'deposit' && depositMethod === 'crypto') ? (
-          <div className="mb-4">
-            <label className="block text-sm font-medium text-gray-700 mb-2">Select Currency</label>
-            <select
-              value={selectedCurrency}
-              onChange={e => setSelectedCurrency(e.target.value)}
-              className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-            >
-              {currencies.map(c => (
-                <option key={c.value} value={c.value}>{c.label}</option>
-              ))}
-            </select>
-          </div>
-        ) : null}
-
-        {activeTab === 'deposit' && depositMethod === 'bank' && (
           <form onSubmit={handleDeposit} className="space-y-4">
             <div className="space-y-2">
               <label className="block text-sm font-medium text-gray-700">Select Bank Account</label>
@@ -344,11 +256,6 @@ export default function WalletPage() {
             {selectedBank && (() => {
               const bank = banks.find(b => b._id === selectedBank)
               if (!bank) return null
-              const copyField = (text) => {
-                navigator.clipboard.writeText(text || '')
-                setCopied(true)
-                setTimeout(() => setCopied(false), 2000)
-              }
               const rows = [
                 { label: 'Bank Name', value: bank.bank_name },
                 { label: 'Account Holder', value: bank.account_holder },
@@ -398,12 +305,22 @@ export default function WalletPage() {
                 className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
                 required
               />
-              <p className="text-xs text-gray-400">
-                Rate: ₹{inrRate} = 1 USDT · You will receive{' '}
-                <span className="text-gray-800 font-medium">
-                  ~{(depositInr / inrRate).toFixed(2)} USDT
-                </span>
-              </p>
+              <div className="flex gap-2">
+                {quickAmounts.map(amount => (
+                  <button
+                    key={amount}
+                    type="button"
+                    onClick={() => setDepositAmount(amount.toString())}
+                    className={`flex-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
+                      depositAmount === amount.toString()
+                        ? 'bg-sky-50 text-sky-600 border border-sky-200'
+                        : 'bg-gray-100 text-gray-500 border border-gray-200 hover:text-gray-700'
+                    }`}
+                  >
+                    {formatInr(amount)}
+                  </button>
+                ))}
+              </div>
             </div>
 
             <div className="space-y-2">
@@ -434,110 +351,6 @@ export default function WalletPage() {
               ) : (
                 <CircleArrowDown className="w-5 h-5" />
               )}
-              Submit Bank Deposit Request
-            </button>
-
-            <p className="text-xs text-gray-400 text-center">
-              Bank deposits are manually approved by admin.
-            </p>
-          </form>
-        )}
-
-        {activeTab === 'deposit' && depositMethod === 'crypto' && (
-          <form onSubmit={handleDeposit} className="space-y-4">
-            {currentAddress && (
-              <div className="bg-gray-50 border border-gray-200 rounded-xl p-4 space-y-3">
-                <p className="text-sm text-gray-500">
-                  Send <span className="text-gray-800 font-medium">{getCurrencyLabel(selectedCurrency)}</span> to this address
-                </p>
-                <div className="flex items-center gap-2 bg-white rounded-lg px-4 py-3 border border-gray-100">
-                  <code className="flex-1 text-sm text-sky-600 font-mono break-all select-all">
-                    {currentAddress.address}
-                  </code>
-                  <button
-                    type="button"
-                    onClick={() => copyAddress(currentAddress.address)}
-                    className="shrink-0 p-1.5 rounded-lg hover:bg-gray-100 transition-colors"
-                  >
-                    {copied ? (
-                      <Check className="w-4 h-4 text-emerald-600" />
-                    ) : (
-                      <Copy className="w-4 h-4 text-gray-400" />
-                    )}
-                  </button>
-                </div>
-                <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200">
-                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                  <p className="text-xs text-amber-700">
-                    Only send via <span className="font-medium">{getNetwork(selectedCurrency)}</span> network. Sending any other asset may result in permanent loss.
-                  </p>
-                </div>
-              </div>
-            )}
-
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-gray-700">Amount (INR)</label>
-              <input
-                type="number"
-                min="1"
-                step="1"
-                value={depositAmount}
-                onChange={e => setDepositAmount(e.target.value)}
-                placeholder="4250"
-                className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                required
-              />
-              <p className="text-xs text-gray-400">
-                Rate: ₹{inrRate} = 1 USDT · You will receive{' '}
-                <span className="text-gray-800 font-medium">
-                  ~{(depositInr / inrRate).toFixed(2)} USDT
-                </span>
-              </p>
-              <div className="flex gap-2">
-                {quickAmounts.map(amount => (
-                  <button
-                    key={amount}
-                    type="button"
-                    onClick={() => setDepositAmount(amount.toString())}
-                    className={`flex-1 py-1.5 rounded-lg text-sm font-medium transition-colors ${
-                      depositAmount === amount.toString()
-                        ? 'bg-sky-50 text-sky-600 border border-sky-200'
-                        : 'bg-gray-100 text-gray-500 border border-gray-200 hover:text-gray-700'
-                    }`}
-                  >
-                    ₹{amount.toLocaleString('en-IN')}
-                  </button>
-                ))}
-              </div>
-            </div>
-
-            <div className="space-y-2">
-              <label className="block text-sm font-medium text-gray-700">Transaction Hash (Optional)</label>
-              <input
-                type="text"
-                value={depositTxHash}
-                onChange={e => setDepositTxHash(e.target.value)}
-                placeholder="Enter tx hash after sending"
-                className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-              />
-            </div>
-
-            {depositMessage.text && (
-              <p className={`text-sm font-medium ${depositMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
-                {depositMessage.text}
-              </p>
-            )}
-
-            <button
-              type="submit"
-              disabled={depositLoading || !depositAmount}
-              className="w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-sky-500 text-white font-semibold hover:bg-sky-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-            >
-              {depositLoading ? (
-                <Loader2 className="w-5 h-5 animate-spin" />
-              ) : (
-                <CircleArrowDown className="w-5 h-5" />
-              )}
               Submit Deposit Request
             </button>
 
@@ -547,213 +360,117 @@ export default function WalletPage() {
           </form>
         )}
 
-{activeTab === 'withdraw' && (
+        {activeTab === 'withdraw' && (
           <>
-            <div className="mb-4">
-              <label className="block text-sm font-medium text-gray-700 mb-2">Withdraw Method</label>
-              <div className="flex bg-gray-50 border border-gray-200 rounded-lg p-1">
-                <button
-                  type="button"
-                  onClick={() => setWithdrawMethod('crypto')}
-                  className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-colors ${
-                    withdrawMethod === 'crypto'
-                      ? 'bg-white text-sky-600 shadow-sm border border-sky-200'
-                      : 'text-gray-500 hover:text-gray-700'
-                  }`}
-                >
-                  <Wallet className="w-4 h-4" />
-                  Crypto
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setWithdrawMethod('bank')}
-                  className={`flex-1 flex items-center justify-center gap-2 py-2 rounded-md text-sm font-medium transition-colors ${
-                    withdrawMethod === 'bank'
-                      ? 'bg-white text-sky-600 shadow-sm border border-sky-200'
-                      : 'text-gray-500 hover:text-gray-700'
-                  }`}
-                >
-                  <Landmark className="w-4 h-4" />
-                  India Bank
-                </button>
-              </div>
-            </div>
-
-            {withdrawMethod === 'bank' ? (
-              <>
-                <form onSubmit={handleSaveBank} className="space-y-3">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <div className="space-y-2">
-                      <label className="block text-sm font-medium text-gray-700">Bank Name</label>
-                      <input
-                        type="text"
-                        value={withdrawBank.bank_name}
-                        onChange={(e) => setWithdrawBank({ ...withdrawBank, bank_name: e.target.value })}
-                        placeholder="HDFC Bank"
-                        className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <label className="block text-sm font-medium text-gray-700">Account Holder</label>
-                      <input
-                        type="text"
-                        value={withdrawBank.account_holder}
-                        onChange={(e) => setWithdrawBank({ ...withdrawBank, account_holder: e.target.value })}
-                        placeholder="Name on account"
-                        className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <label className="block text-sm font-medium text-gray-700">Account Number</label>
-                      <input
-                        type="text"
-                        value={withdrawBank.account_number}
-                        onChange={(e) => setWithdrawBank({ ...withdrawBank, account_number: e.target.value })}
-                        placeholder="Account number"
-                        className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <label className="block text-sm font-medium text-gray-700">IFSC Code</label>
-                      <input
-                        type="text"
-                        value={withdrawBank.ifsc}
-                        onChange={(e) => setWithdrawBank({ ...withdrawBank, ifsc: e.target.value })}
-                        placeholder="HDFC0001234"
-                        className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                      />
-                    </div>
-                  </div>
-                  {bankMessage.text && (
-                    <p className={`text-sm font-medium ${bankMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
-                      {bankMessage.text}
-                    </p>
-                  )}
-                  <button
-                    type="submit"
-                    disabled={savingBank}
-                    className="flex items-center justify-center gap-2 w-full sm:w-auto px-4 py-2.5 rounded-lg bg-white border border-sky-200 text-sky-600 text-sm font-semibold hover:bg-sky-50 transition-colors disabled:opacity-50"
-                  >
-                    {savingBank ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-                    {bankInfoSaved ? 'Update Bank Details' : 'Save Bank Details'}
-                  </button>
-                </form>
-
-                <div className="border-t border-gray-100 my-4" />
-
-                <form onSubmit={handleWithdraw} className="space-y-4">
-                  <div className="space-y-2">
-                    <label className="block text-sm font-medium text-gray-700">Amount (INR)</label>
-                    <input
-                      type="number"
-                      min="1"
-                      max={maxInr}
-                      step="1"
-                      value={withdrawAmount}
-                      onChange={(e) => setWithdrawAmount(e.target.value)}
-                      placeholder="1000"
-                      className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                      required
-                    />
-                    <p className="text-xs text-gray-400">
-                      Rate: ₹{inrRate} = 1 USDT · You will pay{' '}
-                      <span className="text-gray-800 font-medium">~{(withdrawInr / inrRate).toFixed(2)} USDT</span> · Max: {formatInr(maxInr)}
-                    </p>
-                  </div>
-
-                  {!bankInfoSaved && (
-                    <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200">
-                      <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
-                      <p className="text-xs text-amber-700">
-                        Save your bank details above before requesting a bank withdrawal.
-                      </p>
-                    </div>
-                  )}
-
-                  {withdrawMessage.text && (
-                    <p className={`text-sm font-medium ${withdrawMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
-                      {withdrawMessage.text}
-                    </p>
-                  )}
-
-                  <button
-                    type="submit"
-                    disabled={withdrawLoading || !withdrawAmount || withdrawInr < 1 || !bankInfoSaved || withdrawInr > maxInr || user?.withdrawal_enabled === false}
-                    className="w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-sky-500 text-white font-semibold hover:bg-sky-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                  >
-                    {withdrawLoading ? (
-                      <Loader2 className="w-5 h-5 animate-spin" />
-                    ) : (
-                      <CircleArrowUp className="w-5 h-5" />
-                    )}
-                    Submit Bank Withdrawal Request
-                  </button>
-
-                  <p className="text-xs text-gray-400 text-center">
-                    Withdrawals are manually approved by admin. Balance is deducted on approval.
-                  </p>
-                </form>
-              </>
-            ) : (
-              <form onSubmit={handleWithdraw} className="space-y-4">
+            <form onSubmit={handleSaveBank} className="space-y-3">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div className="space-y-2">
-                  <label className="block text-sm font-medium text-gray-700">Withdrawal Address</label>
+                  <label className="block text-sm font-medium text-gray-700">Bank Name</label>
                   <input
                     type="text"
-                    value={withdrawAddress}
-                    onChange={(e) => setWithdrawAddress(e.target.value)}
-                    placeholder={`Enter your ${getCurrencyLabel(selectedCurrency)} address`}
+                    value={withdrawBank.bank_name}
+                    onChange={(e) => setWithdrawBank({ ...withdrawBank, bank_name: e.target.value })}
+                    placeholder="HDFC Bank"
                     className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                    required
                   />
                 </div>
-
                 <div className="space-y-2">
-                  <label className="block text-sm font-medium text-gray-700">Amount (INR)</label>
+                  <label className="block text-sm font-medium text-gray-700">Account Holder</label>
                   <input
-                    type="number"
-                    min="1"
-                    max={maxInr}
-                    step="1"
-                    value={withdrawAmount}
-                    onChange={(e) => setWithdrawAmount(e.target.value)}
-                    placeholder="4250"
+                    type="text"
+                    value={withdrawBank.account_holder}
+                    onChange={(e) => setWithdrawBank({ ...withdrawBank, account_holder: e.target.value })}
+                    placeholder="Name on account"
                     className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
-                    required
                   />
-                  <p className="text-xs text-gray-400">
-                    Rate: ₹{inrRate} = 1 USDT · You will pay{' '}
-                    <span className="text-gray-800 font-medium">
-                      ~{(withdrawInr / inrRate).toFixed(2)} USDT
-                    </span>{' '}
-                    · Max: {formatCurrency(balance)}
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium text-gray-700">Account Number</label>
+                  <input
+                    type="text"
+                    value={withdrawBank.account_number}
+                    onChange={(e) => setWithdrawBank({ ...withdrawBank, account_number: e.target.value })}
+                    placeholder="Account number"
+                    className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <label className="block text-sm font-medium text-gray-700">IFSC Code</label>
+                  <input
+                    type="text"
+                    value={withdrawBank.ifsc}
+                    onChange={(e) => setWithdrawBank({ ...withdrawBank, ifsc: e.target.value })}
+                    placeholder="HDFC0001234"
+                    className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                  />
+                </div>
+              </div>
+              {bankMessage.text && (
+                <p className={`text-sm font-medium ${bankMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
+                  {bankMessage.text}
+                </p>
+              )}
+              <button
+                type="submit"
+                disabled={savingBank}
+                className="flex items-center justify-center gap-2 w-full sm:w-auto px-4 py-2.5 rounded-lg bg-white border border-sky-200 text-sky-600 text-sm font-semibold hover:bg-sky-50 transition-colors disabled:opacity-50"
+              >
+                {savingBank ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
+                {bankInfoSaved ? 'Update Bank Details' : 'Save Bank Details'}
+              </button>
+            </form>
+
+            <div className="border-t border-gray-100 my-4" />
+
+            <form onSubmit={handleWithdraw} className="space-y-4">
+              <div className="space-y-2">
+                <label className="block text-sm font-medium text-gray-700">Amount (INR)</label>
+                <input
+                  type="number"
+                  min="1"
+                  max={maxInr}
+                  step="1"
+                  value={withdrawAmount}
+                  onChange={(e) => setWithdrawAmount(e.target.value)}
+                  placeholder="1000"
+                  className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
+                  required
+                />
+                <p className="text-xs text-gray-400">Max: {formatInr(maxInr)}</p>
+              </div>
+
+              {!bankInfoSaved && (
+                <div className="flex items-start gap-2 p-3 rounded-lg bg-amber-50 border border-amber-200">
+                  <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                  <p className="text-xs text-amber-700">
+                    Save your bank details above before requesting a withdrawal.
                   </p>
                 </div>
+              )}
 
-                {withdrawMessage.text && (
-                  <p className={`text-sm font-medium ${withdrawMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
-                    {withdrawMessage.text}
-                  </p>
-                )}
-
-                <button
-                  type="submit"
-                  disabled={withdrawLoading || !withdrawAmount || withdrawInr < 1 || withdrawInr > maxInr || !withdrawAddress || user?.withdrawal_enabled === false}
-                  className="w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-sky-500 text-white font-semibold hover:bg-sky-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                >
-                  {withdrawLoading ? (
-                    <Loader2 className="w-5 h-5 animate-spin" />
-                  ) : (
-                    <CircleArrowUp className="w-5 h-5" />
-                  )}
-                  Submit Withdrawal Request
-                </button>
-
-                <p className="text-xs text-gray-400 text-center">
-                  Withdrawals are manually approved by admin.
+              {withdrawMessage.text && (
+                <p className={`text-sm font-medium ${withdrawMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
+                  {withdrawMessage.text}
                 </p>
-              </form>
-            )}
+              )}
+
+              <button
+                type="submit"
+                disabled={withdrawLoading || !withdrawAmount || withdrawInr < 1 || !bankInfoSaved || withdrawInr > maxInr || user?.withdrawal_enabled === false}
+                className="w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-sky-500 text-white font-semibold hover:bg-sky-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+              >
+                {withdrawLoading ? (
+                  <Loader2 className="w-5 h-5 animate-spin" />
+                ) : (
+                  <CircleArrowUp className="w-5 h-5" />
+                )}
+                Submit Withdrawal Request
+              </button>
+
+              <p className="text-xs text-gray-400 text-center">
+                Withdrawals are manually approved by admin. Balance is deducted on approval.
+              </p>
+            </form>
           </>
         )}
       </div>
