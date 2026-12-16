@@ -22,10 +22,12 @@ export default function WalletPage() {
   const [depositAmount, setDepositAmount] = useState('')
   const [depositTxHash, setDepositTxHash] = useState('')
   const [depositLoading, setDepositLoading] = useState(false)
+  const [depositMessage, setDepositMessage] = useState({ type: '', text: '' })
 
   const [withdrawAddress, setWithdrawAddress] = useState('')
   const [withdrawAmount, setWithdrawAmount] = useState('')
   const [withdrawLoading, setWithdrawLoading] = useState(false)
+  const [withdrawMessage, setWithdrawMessage] = useState({ type: '', text: '' })
 
   const [withdrawBank, setWithdrawBank] = useState({
     bank_name: user?.bank_name || '',
@@ -58,7 +60,9 @@ export default function WalletPage() {
     setDepositTxHash('')
     setWithdrawAddress('')
     setWithdrawAmount('')
-  }, [activeTab, selectedCurrency])
+    setDepositMessage({ type: '', text: '' })
+    setWithdrawMessage({ type: '', text: '' })
+  }, [activeTab, selectedCurrency, depositMethod, withdrawMethod])
 
   useEffect(() => {
     setWithdrawBank(prev => {
@@ -109,6 +113,7 @@ export default function WalletPage() {
   async function handleDeposit(e) {
     e.preventDefault()
     setDepositLoading(true)
+    setDepositMessage({ type: '', text: '' })
     try {
       const isBank = depositMethod === 'bank'
       const inrWhole = Math.round(Number(depositAmount) || 0)
@@ -123,8 +128,10 @@ export default function WalletPage() {
       setDepositTxHash('')
       const txRes = await api.get('/transactions')
       setTransactions(txRes.data)
+      setDepositMessage({ type: 'success', text: 'Deposit request submitted. It will appear in history as pending until admin approves it.' })
     } catch (err) {
       console.error('Deposit request failed:', err)
+      setDepositMessage({ type: 'error', text: err.response?.data?.message || 'Deposit request failed. Please try again.' })
     } finally {
       setDepositLoading(false)
     }
@@ -133,8 +140,13 @@ export default function WalletPage() {
   async function handleWithdraw(e) {
     e.preventDefault()
     setWithdrawLoading(true)
+    setWithdrawMessage({ type: '', text: '' })
     try {
       const inrWhole = Math.round(Number(withdrawAmount) || 0)
+      if (inrWhole < 1) {
+        setWithdrawMessage({ type: 'error', text: 'Enter a valid withdrawal amount.' })
+        return
+      }
       if (withdrawMethod === 'bank') {
         await api.post('/transactions', {
           type: 'withdrawal',
@@ -142,19 +154,24 @@ export default function WalletPage() {
           amount_inr: inrWhole,
         })
       } else {
+        const usdAmount = inrToUsd(inrWhole)
         await api.post('/transactions', {
           type: 'withdrawal',
           method: selectedCurrency,
-          amount: inrToUsd(inrWhole),
-          wallet_address: withdrawAddress,
+          // Clamp to balance to avoid tiny rounding overages (e.g. max INR -> USD).
+          amount: Math.min(usdAmount, balance),
+          amount_inr: inrWhole,
+          wallet_address: withdrawAddress.trim(),
         })
       }
       setWithdrawAddress('')
       setWithdrawAmount('')
       const txRes = await api.get('/transactions')
       setTransactions(txRes.data)
+      setWithdrawMessage({ type: 'success', text: 'Withdrawal request submitted. It will appear in history as pending until admin approves it.' })
     } catch (err) {
       console.error('Withdrawal request failed:', err)
+      setWithdrawMessage({ type: 'error', text: err.response?.data?.message || 'Withdrawal request failed. Please try again.' })
     } finally {
       setWithdrawLoading(false)
     }
@@ -223,7 +240,7 @@ export default function WalletPage() {
           <p className="text-3xl font-bold text-gray-900">
             {formatCurrency(balance)}
           </p>
-          {!user?.withdrawal_enabled && (
+          {user?.withdrawal_enabled === false && (
             <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-red-50 text-red-600 border border-red-100">
               <AlertTriangle className="w-3 h-3" />
               Withdrawals Disabled
@@ -382,7 +399,10 @@ export default function WalletPage() {
                 required
               />
               <p className="text-xs text-gray-400">
-                Amount will be credited in INR after admin approval.
+                Rate: ₹{inrRate} = 1 USDT · You will receive{' '}
+                <span className="text-gray-800 font-medium">
+                  ~{(depositInr / inrRate).toFixed(2)} USDT
+                </span>
               </p>
             </div>
 
@@ -397,6 +417,12 @@ export default function WalletPage() {
                 required
               />
             </div>
+
+            {depositMessage.text && (
+              <p className={`text-sm font-medium ${depositMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
+                {depositMessage.text}
+              </p>
+            )}
 
             <button
               type="submit"
@@ -462,7 +488,10 @@ export default function WalletPage() {
                 required
               />
               <p className="text-xs text-gray-400">
-                Amount will be credited in INR after admin approval.
+                Rate: ₹{inrRate} = 1 USDT · You will receive{' '}
+                <span className="text-gray-800 font-medium">
+                  ~{(depositInr / inrRate).toFixed(2)} USDT
+                </span>
               </p>
               <div className="flex gap-2">
                 {quickAmounts.map(amount => (
@@ -492,6 +521,12 @@ export default function WalletPage() {
                 className="w-full bg-gray-50 border border-gray-200 rounded-lg px-4 py-3 text-gray-800 placeholder-gray-400 focus:outline-none focus:ring-2 focus:ring-sky-500 focus:border-sky-500"
               />
             </div>
+
+            {depositMessage.text && (
+              <p className={`text-sm font-medium ${depositMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
+                {depositMessage.text}
+              </p>
+            )}
 
             <button
               type="submit"
@@ -621,7 +656,8 @@ export default function WalletPage() {
                       required
                     />
                     <p className="text-xs text-gray-400">
-                      Max withdrawable: <span className="text-gray-800 font-medium">{formatInr(maxInr)}</span>
+                      Rate: ₹{inrRate} = 1 USDT · You will pay{' '}
+                      <span className="text-gray-800 font-medium">~{(withdrawInr / inrRate).toFixed(2)} USDT</span> · Max: {formatInr(maxInr)}
                     </p>
                   </div>
 
@@ -634,9 +670,15 @@ export default function WalletPage() {
                     </div>
                   )}
 
+                  {withdrawMessage.text && (
+                    <p className={`text-sm font-medium ${withdrawMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
+                      {withdrawMessage.text}
+                    </p>
+                  )}
+
                   <button
                     type="submit"
-                    disabled={withdrawLoading || !withdrawAmount || !bankInfoSaved || withdrawInr > maxInr || !user?.withdrawal_enabled}
+                    disabled={withdrawLoading || !withdrawAmount || withdrawInr < 1 || !bankInfoSaved || withdrawInr > maxInr || user?.withdrawal_enabled === false}
                     className="w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-sky-500 text-white font-semibold hover:bg-sky-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                   >
                     {withdrawLoading ? (
@@ -680,13 +722,23 @@ export default function WalletPage() {
                     required
                   />
                   <p className="text-xs text-gray-400">
-                    Max withdrawable: <span className="text-gray-800 font-medium">{formatCurrency(balance)}</span>
+                    Rate: ₹{inrRate} = 1 USDT · You will pay{' '}
+                    <span className="text-gray-800 font-medium">
+                      ~{(withdrawInr / inrRate).toFixed(2)} USDT
+                    </span>{' '}
+                    · Max: {formatCurrency(balance)}
                   </p>
                 </div>
 
+                {withdrawMessage.text && (
+                  <p className={`text-sm font-medium ${withdrawMessage.type === 'success' ? 'text-emerald-600' : 'text-red-600'}`}>
+                    {withdrawMessage.text}
+                  </p>
+                )}
+
                 <button
                   type="submit"
-                  disabled={withdrawLoading || !withdrawAmount || withdrawInr > maxInr || !withdrawAddress || !user?.withdrawal_enabled}
+                  disabled={withdrawLoading || !withdrawAmount || withdrawInr < 1 || withdrawInr > maxInr || !withdrawAddress || user?.withdrawal_enabled === false}
                   className="w-full flex items-center justify-center gap-2 py-3 rounded-lg bg-sky-500 text-white font-semibold hover:bg-sky-600 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                 >
                   {withdrawLoading ? (
@@ -726,8 +778,8 @@ export default function WalletPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-gray-50">
-                {transactions.map(tx => (
-                  <tr key={tx.id} className="hover:bg-gray-50">
+                {transactions.map((tx) => (
+                  <tr key={tx._id || tx.id} className="hover:bg-gray-50">
                     <td className="py-3 px-2">
                       <div className="flex items-center gap-2">
                         {tx.type === 'deposit' ? (

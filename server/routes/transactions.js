@@ -18,8 +18,8 @@ const router = express.Router();
 router.post('/', protect, async (req, res) => {
   try {
     const { type, amount, amount_inr, method, wallet_address, tx_hash } = req.body;
-    if (!type || (!amount && !amount_inr)) {
-      return res.status(400).json({ message: 'Type and amount are required' });
+    if (!type || (amount === undefined && amount_inr === undefined) || (!Number(amount) && !Number(amount_inr))) {
+      return res.status(400).json({ message: 'Type and a valid amount are required' });
     }
 
     let finalAmount = Number(amount);
@@ -29,13 +29,18 @@ router.post('/', protect, async (req, res) => {
 
     const user = await User.findById(req.user._id);
 
-    // Keep the rupee amount exact; derive USD only for internal storage.
-    const setting = await Setting.findOne({ key: 'inr_rate' });
-    const rate = setting && setting.value ? Number(setting.value) : 85;
     if (amount_inr && finalInr > 0) {
       // Whole rupees only (no decimals) to avoid .99/.06 mismatches.
       finalInr = Math.round(finalInr);
+      const setting = await Setting.findOne({ key: 'inr_rate' });
+      const rate = setting && setting.value ? Number(setting.value) : 85;
       finalAmount = finalInr / rate;
+      // If a USD amount was also provided (crypto withdraw), prefer the smaller
+      // value to avoid client/server rate-mismatch overshoot.
+      const providedUsd = Number(amount);
+      if (providedUsd > 0) {
+        finalAmount = Math.min(finalAmount, providedUsd);
+      }
       if (!finalMethod) {
         finalMethod = 'Bank Transfer';
       }
@@ -43,27 +48,25 @@ router.post('/', protect, async (req, res) => {
       // Normalize crypto amounts to a sane precision.
       finalAmount = Math.round(finalAmount * 100000000) / 100000000;
       if (finalAmount > 0) {
+        const setting = await Setting.findOne({ key: 'inr_rate' });
+        const rate = setting && setting.value ? Number(setting.value) : 85;
         finalInr = Math.round(finalAmount * rate);
       }
     }
 
-    // For user-initiated withdrawals, bind deducted USD to the displayed INR
-    // so the shown INR amount matches exactly and small float drift can't block.
-    if (type === 'withdrawal' && finalInr > 0) {
-      const inrBasedAmount = finalInr / rate;
-      if (user) {
-        const balance = Number(user.balance) || 0;
-        if (Math.abs(balance - inrBasedAmount) <= 0.02 || inrBasedAmount > balance) {
-          finalAmount = Math.min(inrBasedAmount, balance);
-        }
-      }
+    if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
+      return res.status(400).json({ message: 'Amount must be greater than 0' });
     }
 
     if (type === 'withdrawal') {
-      if (!user.withdrawal_enabled) {
+      if (user.withdrawal_enabled === false) {
         return res.status(400).json({ message: 'Withdrawals are disabled for your account' });
       }
-      if ((Number(user.balance) || 0) + 0.02 < finalAmount) {
+      // Allow a tiny rounding overshoot when INR is converted back to USD.
+      if (finalAmount > user.balance && finalAmount - user.balance <= 0.01) {
+        finalAmount = user.balance;
+      }
+      if (user.balance < finalAmount) {
         return res.status(400).json({ message: 'Insufficient balance' });
       }
       if (finalMethod === 'Bank Transfer') {
