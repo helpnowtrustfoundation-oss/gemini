@@ -18,8 +18,8 @@ router.post('/', protect, async (req, res) => {
   try {
     const { crypto, direction, amount, duration } = req.body;
     const user = await User.findById(req.user._id);
-    if (!user.trading_enabled) {
-      return res.status(400).json({ message: 'Trading is disabled for your account' });
+    if (user.trading_enabled === false) {
+      return res.status(403).json({ message: 'Trading is disabled for your account' });
     }
     if (user.balance < amount) {
       return res.status(400).json({ message: 'Insufficient balance' });

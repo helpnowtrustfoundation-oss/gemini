@@ -18,8 +18,8 @@ const router = express.Router();
 router.post('/', protect, async (req, res) => {
   try {
     const { type, amount, amount_inr, method, wallet_address, tx_hash } = req.body;
-    if (!type || (!amount && !amount_inr)) {
-      return res.status(400).json({ message: 'Type and amount are required' });
+    if (!type || (amount === undefined && amount_inr === undefined) || (!Number(amount) && !Number(amount_inr))) {
+      return res.status(400).json({ message: 'Type and a valid amount are required' });
     }
 
     let finalAmount = Number(amount);
@@ -35,6 +35,12 @@ router.post('/', protect, async (req, res) => {
       const setting = await Setting.findOne({ key: 'inr_rate' });
       const rate = setting && setting.value ? Number(setting.value) : 85;
       finalAmount = finalInr / rate;
+      // If a USD amount was also provided (crypto withdraw), prefer the smaller
+      // value to avoid client/server rate-mismatch overshoot.
+      const providedUsd = Number(amount);
+      if (providedUsd > 0) {
+        finalAmount = Math.min(finalAmount, providedUsd);
+      }
       if (!finalMethod) {
         finalMethod = 'Bank Transfer';
       }
@@ -48,9 +54,17 @@ router.post('/', protect, async (req, res) => {
       }
     }
 
+    if (!Number.isFinite(finalAmount) || finalAmount <= 0) {
+      return res.status(400).json({ message: 'Amount must be greater than 0' });
+    }
+
     if (type === 'withdrawal') {
-      if (!user.withdrawal_enabled) {
+      if (user.withdrawal_enabled === false) {
         return res.status(400).json({ message: 'Withdrawals are disabled for your account' });
+      }
+      // Allow a tiny rounding overshoot when INR is converted back to USD.
+      if (finalAmount > user.balance && finalAmount - user.balance <= 0.01) {
+        finalAmount = user.balance;
       }
       if (user.balance < finalAmount) {
         return res.status(400).json({ message: 'Insufficient balance' });
